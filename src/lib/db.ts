@@ -1,5 +1,3 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-
 export interface D1DatabaseLike {
   prepare(query: string): {
     bind(...values: unknown[]): {
@@ -11,11 +9,18 @@ export interface D1DatabaseLike {
 }
 
 export async function getD1(): Promise<D1DatabaseLike> {
-  const { env } = await getCloudflareContext({ async: true });
-  const db = (env as { DB?: D1DatabaseLike }).DB;
+  const g = globalThis as unknown as {
+    DB?: D1DatabaseLike;
+    __env?: { DB?: D1DatabaseLike };
+    process?: { env?: { DB?: D1DatabaseLike } };
+  };
+
+  const db = g.DB ?? g.__env?.DB ?? g.process?.env?.DB;
 
   if (!db) {
-    throw new Error("Cloudflare D1 'DB' binding bulunamadı. Workers > Bindings ayarını kontrol edin.");
+    throw new Error(
+      "Cloudflare D1 'DB' binding bulunamadı. Workers > Bindings ayarında 'DB' bağlamasının tanımlı olduğunu kontrol edin."
+    );
   }
 
   return db;
