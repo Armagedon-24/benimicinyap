@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { allowRateLimit, hashPassword, isPasswordHash, setSession, verifyPassword } from "@/lib/security";
 
 export async function POST(request: NextRequest) {
   try {
     if (!allowRateLimit(request, "login", 10)) {
-      return NextResponse.json({ success: false, message: "Çok fazla deneme. Lütfen daha sonra tekrar deneyin." }, { status: 429 });
+      return NextResponse.json(
+        { success: false, message: "Çok fazla deneme. Lütfen daha sonra tekrar deneyin." },
+        { status: 429 }
+      );
     }
+
     const body = await request.json();
     const { email, password } = body;
 
@@ -17,7 +21,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const user: any = await db.user.findUnique({
+    const prisma = await getDb();
+    const user: any = await prisma.user.findUnique({
       where: { email },
     });
 
@@ -36,7 +41,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (!isPasswordHash(user.password)) {
-      await db.user.update({ where: { id: user.id }, data: { password: hashPassword(password) } });
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { password: hashPassword(password) },
+      });
     }
 
     const { password: _, ...userWithoutPassword } = user;
