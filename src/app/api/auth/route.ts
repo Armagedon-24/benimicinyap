@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
       user.password = hashed;
     }
 
-    const { password: _, ...userWithoutPassword } = user;
+    const { password: _password, ...userWithoutPassword } = user;
     const response = NextResponse.json({
       success: true,
       user: userWithoutPassword,
