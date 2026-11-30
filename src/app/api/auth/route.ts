@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getD1 } from "@/lib/db";
 import { allowRateLimit, hashPassword, isPasswordHash, setSession, verifyPassword } from "@/lib/security";
 
 export async function POST(request: NextRequest) {
@@ -21,10 +21,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const prisma = await getDb();
-    const user: any = await prisma.user.findUnique({
-      where: { email },
-    });
+    const d1 = await getD1();
+    const user: any = await d1
+      .prepare('SELECT * FROM "User" WHERE "email" = ? LIMIT 1')
+      .bind(email)
+      .first();
 
     if (!user) {
       return NextResponse.json(
@@ -41,10 +42,12 @@ export async function POST(request: NextRequest) {
     }
 
     if (!isPasswordHash(user.password)) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { password: hashPassword(password) },
-      });
+      const hashed = hashPassword(password);
+      await d1
+        .prepare('UPDATE "User" SET "password" = ?, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ?')
+        .bind(hashed, user.id)
+        .run();
+      user.password = hashed;
     }
 
     const { password: _, ...userWithoutPassword } = user;
