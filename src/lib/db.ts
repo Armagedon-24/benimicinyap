@@ -1,10 +1,12 @@
+export interface D1StatementResult<T = Record<string, unknown>> {
+  first<R = T>(colName?: string): Promise<R | null>;
+  run<R = T>(): Promise<{ success: boolean; results?: R[]; meta?: { changes?: number } & Record<string, unknown> }>;
+  all<R = T>(): Promise<{ success: boolean; results: R[] }>;
+}
+
 export interface D1DatabaseLike {
-  prepare(query: string): {
-    bind(...values: unknown[]): {
-      first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
-      run<T = Record<string, unknown>>(): Promise<{ success: boolean; results?: T[]; meta?: unknown }>;
-      all<T = Record<string, unknown>>(): Promise<{ success: boolean; results: T[] }>;
-    };
+  prepare(query: string): D1StatementResult & {
+    bind(...values: unknown[]): D1StatementResult;
   };
 }
 
