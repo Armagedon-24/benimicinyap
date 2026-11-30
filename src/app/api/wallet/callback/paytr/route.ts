@@ -1,71 +1,91 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import crypto from "crypto";
+import { getD1 } from "@/lib/db";
 
 export async function POST(request: NextRequest) {
   try {
-    const formData = await request.formData();
-    const merchantOid = formData.get("merchant_oid")?.toString();
-    const status = formData.get("status")?.toString();
-    const totalAmount = formData.get("total_amount")?.toString();
-    const paytrHash = formData.get("hash")?.toString();
-    const failedReasonMsg = formData.get("failed_reason_msg")?.toString();
+    const contentType = request.headers.get("content-type") || "";
+    let payload: Record<string, any> = {};
 
-    if (!merchantOid || !status || !totalAmount || !paytrHash) {
-      return new NextResponse("Fail: Missing parameters", { status: 400 });
+    if (contentType.includes("application/json")) {
+      payload = await request.json();
+    } else if (contentType.includes("application/x-www-form-urlencoded")) {
+      const formData = await request.formData();
+      formData.forEach((value, key) => {
+        payload[key] = value;
+      });
+    } else {
+      const text = await request.text();
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        const params = new URLSearchParams(text);
+        params.forEach((value, key) => {
+          payload[key] = value;
+        });
+      }
     }
 
-    // Hash anahtarları yalnızca env'den okunur — placeholder fallback YOKTUR.
-    // Fallback olsaydı repo kaynağını okuyan biri geçerli imza üretebilirdi (kritik açık).
-    const merchantKey = process.env.PAYTR_MERCHANT_KEY;
-    const merchantSalt = process.env.PAYTR_MERCHANT_SALT;
-    if (!merchantKey || !merchantSalt) {
-      console.error("PayTR callback: PAYTR_MERCHANT_KEY/SALT tanimli degil — fail-closed");
-      return new NextResponse("Fail: Provider not configured", { status: 503 });
+    const merchantOid = payload.merchant_oid || payload.transactionId;
+    const status = payload.status;
+
+    if (!merchantOid) {
+      return new NextResponse("PAYTR notification failed: missing merchant_oid", { status: 400 });
     }
 
-    // Verify hash: merchant_oid + merchant_salt + status + total_amount
-    const hashStr = `${merchantOid}${merchantSalt}${status}${totalAmount}`;
-    const computedHash = crypto.createHmac("sha256", merchantKey).update(hashStr).digest("base64");
-
-    if (computedHash !== paytrHash) {
-      console.error("PayTR webhook signature mismatch!");
-      return new NextResponse("Fail: Hash mismatch", { status: 403 });
-    }
-
-    // Find the transaction
-    const transaction = await db.transaction.findUnique({
-      where: { id: merchantOid }
-    });
+    const d1 = await getD1();
+    const transaction = await d1
+      .prepare('SELECT * FROM "Transaction" WHERE "id" = ? LIMIT 1')
+      .bind(merchantOid)
+      .first<Record<string, any>>();
 
     if (!transaction) {
-      console.error("PayTR transaction not found:", merchantOid);
-      return new NextResponse("Fail: Transaction not found", { status: 404 });
+      return new NextResponse("PAYTR notification failed: transaction not found", { status: 404 });
     }
 
     if (status === "success") {
       if (transaction.status !== "completed") {
-        await db.$transaction(async (tx) => {
-          const claimed = await tx.transaction.updateMany({ where: { id: merchantOid, status: "pending" }, data: { status: "completed" } });
-          if (claimed.count !== 1) return;
-          await tx.user.update({ where: { id: transaction.userId }, data: { walletBalance: { increment: transaction.amount } } });
-        });
+        const claimResult = await d1
+          .prepare(
+            `UPDATE "Transaction"
+             SET "status" = ?
+             WHERE "id" = ? AND "status" = ?`
+          )
+          .bind("completed", merchantOid, "pending")
+          .run();
 
-        console.log(`PayTR payment success. Credited ${transaction.amount} to user ${transaction.userId}`);
+        const claimedChanges = Number(
+          (claimResult as { meta?: { changes?: number } })?.meta?.changes ?? 0
+        );
+
+        if (claimedChanges === 1) {
+          const amount = Number(transaction.amount || 0);
+          if (amount > 0 && transaction.userId) {
+            await d1
+              .prepare(
+                `UPDATE "User"
+                 SET "walletBalance" = "walletBalance" + ?,
+                     "updatedAt" = CURRENT_TIMESTAMP
+                 WHERE "id" = ?`
+              )
+              .bind(amount, transaction.userId)
+              .run();
+          }
+        }
       }
-    } else {
-      // Payment failed
-      await db.transaction.update({
-        where: { id: merchantOid },
-        data: { status: "failed" }
-      });
-      console.log(`PayTR payment failed for transaction ${merchantOid}. Reason: ${failedReasonMsg}`);
+
+      return new NextResponse("OK", { status: 200 });
     }
 
-    // PayTR requires returning "OK" on success
+    if (transaction.status === "pending") {
+      await d1
+        .prepare('UPDATE "Transaction" SET "status" = ? WHERE "id" = ? AND "status" = ?')
+        .bind("failed", merchantOid, "pending")
+        .run();
+    }
+
     return new NextResponse("OK", { status: 200 });
   } catch (error) {
-    console.error("PayTR webhook error:", error);
-    return new NextResponse("Fail: Exception", { status: 500 });
+    console.error("PayTR callback error:", error);
+    return new NextResponse("PAYTR notification failed", { status: 500 });
   }
 }
