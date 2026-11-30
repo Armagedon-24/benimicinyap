@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
         orderBy: { createdAt: "desc" },
       });
       // Remove passwords
-      const safeUsers = users.map(({ password: _, ...user }) => user);
+      const safeUsers = (users as Array<Record<string, unknown>>).map(({ password: _password, ...user }) => user);
       return NextResponse.json({ success: true, users: safeUsers });
     }
 
