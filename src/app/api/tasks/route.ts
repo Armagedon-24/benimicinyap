@@ -106,9 +106,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const task = await db.$transaction(async (tx) => {
-      const created = await tx.task.create({
-        data: {
+    const task = await db.$transaction(async (tx: any) => {
+  const created = await tx.task.create({
+    data: {
           title,
           description,
           city,
