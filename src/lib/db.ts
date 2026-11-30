@@ -26,7 +26,6 @@ export async function getD1(): Promise<D1DatabaseLike> {
   return dbBinding;
 }
 
-// Eski betik/modüllerle uyumluluk için dışa aktarılan db nesnesi
 export const db: any = new Proxy(
   {},
   {
@@ -52,4 +51,58 @@ export function omitPassword(user: any) {
   if (!user) return null;
   const { password, ...rest } = user;
   return rest;
+}
+
+export async function clearStore() {
+  try {
+    const d1 = await getD1();
+    const tables = [
+      "Review",
+      "SystemLog",
+      "Message",
+      "Notification",
+      "Transaction",
+      "Bid",
+      "Task",
+      "PaymentCard",
+      "PlatformSetting",
+      "User",
+    ];
+    for (const table of tables) {
+      await d1.prepare(`DELETE FROM "${table}"`).run();
+    }
+  } catch (error) {
+    console.error("clearStore error:", error);
+  }
+}
+
+export async function initStore() {
+  try {
+    const d1 = await getD1();
+    const existing = await d1
+      .prepare('SELECT COUNT(*) as count FROM "User"')
+      .first<{ count: number }>();
+    if (existing && Number(existing.count) > 0) return;
+
+    await d1
+      .prepare(
+        `INSERT OR IGNORE INTO "User" ("id", "email", "password", "fullName", "city", "role", "walletBalance", "escrowBalance", "rating", "isOnline", "createdAt", "updatedAt")
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      )
+      .bind(
+        "user-admin",
+        "hakan_varlik24@hotmail.com",
+        "Hakan_1251",
+        "Sistem Yöneticisi",
+        "Antalya",
+        "admin",
+        50000,
+        0,
+        5.0,
+        1
+      )
+      .run();
+  } catch (error) {
+    console.error("initStore error:", error);
+  }
 }
